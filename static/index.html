@@ -99,7 +99,7 @@
     margin: 12px 0 10px; padding: 9px 11px; border-radius: 8px; background: var(--log-bg);
     border: 1px solid var(--border); font-size: 0.86rem; word-break: break-all;
   }
-  .stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+  .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
   @media (max-width: 480px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .stat { background: var(--log-bg); border: 1px solid var(--border); border-radius: 9px; padding: 9px 10px; }
   .stat b { display: block; font-size: 1.25rem; line-height: 1.2; }
@@ -166,10 +166,9 @@
     <section class="card">
       <h2>Second library &amp; transcoding</h2>
       <div class="stats">
-        <div class="stat"><b id="stat-total">0</b><span>master files</span></div>
+        <div class="stat"><b id="stat-total">0</b><span>audio files</span></div>
         <div class="stat"><b id="stat-transcoded">0</b><span>transcoded</span></div>
         <div class="stat"><b id="stat-symlinked">0</b><span>symlinked</span></div>
-        <div class="stat"><b id="stat-copied">0</b><span>copied</span></div>
         <div class="stat bad"><b id="stat-errors">0</b><span>problems</span></div>
       </div>
       <button id="scan-btn" type="button">Scan &amp; transcode now</button>
@@ -236,7 +235,7 @@
         </div>
         <p id="settings-error" class="error" hidden></p>
       </form>
-      <p class="hint">Paths are inside the container: mount your music at <code>/music</code>, the second library at <code>/transcoded</code> and state at <code>/data</code> (see docker-compose.yml). When transcoding is enabled, sync uses the second library: files above the threshold are transcoded, remaining audio files are relative symlinks to the master library, and non-audio files are copied.</p>
+      <p class="hint">Paths are inside the container: mount your music at <code>/music</code>, the second library at <code>/transcoded</code> and state at <code>/data</code> (see docker-compose.yml). When transcoding is enabled, sync uses the second library: files above the threshold are transcoded, remaining audio files are relative symlinks to the master library, and non-audio files are ignored.</p>
     </section>
 
     <section class="card wide">
@@ -343,7 +342,7 @@
         'Audio streams above ' + cutoff + ' kbps (' + threshold + ' kbps threshold + 5% buffer) are transcoded to ' +
         String(config.transcode_format).toUpperCase() + ' at ' + config.transcode_bitrate_kbps +
         ' kbps with up to ' + workerCount + ' parallel worker' + (workerCount === 1 ? '' : 's') +
-        '; other audio is symlinked and non-audio files are copied into ' + config.render_dir +
+        '; other audio is symlinked and non-audio files are skipped in ' + config.render_dir +
         '. The watcher checks for changes every ' + config.watch_interval_seconds + ' s.';
     } else {
       $('transcode-note').textContent =
@@ -391,7 +390,6 @@
     $('stat-total').textContent = stats.total != null ? stats.total : 0;
     $('stat-transcoded').textContent = stats.transcoded != null ? stats.transcoded : 0;
     $('stat-symlinked').textContent = stats.symlinked != null ? stats.symlinked : 0;
-    $('stat-copied').textContent = stats.copied != null ? stats.copied : 0;
     $('stat-errors').textContent = stats.errors != null ? stats.errors : 0;
 
     $('scan-btn').disabled = !!(tc.running || !tc.enabled || sy.running);

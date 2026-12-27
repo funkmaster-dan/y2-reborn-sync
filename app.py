@@ -2,9 +2,9 @@
 """Y2 Library Sync.
 
 One-way mirror of a music library onto a Y2Reborn player running its Wi-Fi Share web
-server, with an optional second library of pre-emptive transcodes (relative symlinks
-for other audio and copies for non-audio files). Standard library only; ffmpeg/ffprobe
-are used for transcoding.
+server, with an optional second library of pre-emptive transcodes and relative symlinks
+for other audio. Non-audio files are ignored in the second library. Standard library
+only; ffmpeg/ffprobe are used for transcoding.
 """
 
 from __future__ import annotations
@@ -385,15 +385,8 @@ def manifest_stats(entries: dict) -> dict:
     total = len(entries)
     transcoded = sum(1 for entry in entries.values() if entry.get("type") == "transcode")
     symlinked = sum(1 for entry in entries.values() if entry.get("type") == "symlink")
-    copied = sum(1 for entry in entries.values() if entry.get("type") == "copy")
     errors = sum(1 for entry in entries.values() if entry.get("error"))
-    return {
-        "total": total,
-        "transcoded": transcoded,
-        "symlinked": symlinked,
-        "copied": copied,
-        "errors": errors,
-    }
+    return {"total": total, "transcoded": transcoded, "symlinked": symlinked, "errors": errors}
 
 
 def load_manifest() -> dict:
@@ -413,7 +406,7 @@ def load_manifest() -> dict:
                 continue
         elif not safe_rel(output):
             continue
-        if entry.get("type") not in ("transcode", "symlink", "copy"):
+        if entry.get("type") not in ("transcode", "symlink"):
             continue
         entries[rel] = entry
     return {"settings_sig": raw.get("settings_sig", ""), "entries": entries}
@@ -635,33 +628,6 @@ def is_audio_rel(rel: str) -> bool:
     return posixpath.splitext(rel)[1].lower() in AUDIO_EXTS
 
 
-def copy_file(output_full: str, source_full: str) -> bool:
-    """Copy source_full to output_full, preserving mtime. Returns True if changed."""
-    parent = os.path.dirname(output_full)
-    os.makedirs(parent, exist_ok=True)
-    src_info = os.stat(source_full)
-    if os.path.isfile(output_full) and not os.path.islink(output_full):
-        dst_info = os.stat(output_full)
-        if dst_info.st_size == src_info.st_size and dst_info.st_mtime_ns == src_info.st_mtime_ns:
-            return False
-    elif os.path.islink(output_full):
-        os.unlink(output_full)
-    elif os.path.isdir(output_full):
-        shutil.rmtree(output_full)
-    ext = posixpath.splitext(output_full)[1]
-    tmp = os.path.join(parent, f".y2sync-{uuid.uuid4().hex[:12]}.tmp{ext}")
-    try:
-        shutil.copy2(source_full, tmp)
-        os.replace(tmp, output_full)
-    finally:
-        try:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
-        except OSError:
-            pass
-    return True
-
-
 def choose_transcode_output(rel: str, ext: str, reserved: set, used: set):
     """Pick the output path for a transcode, avoiding clashes with source files/outputs."""
     dirname, filename = posixpath.split(rel)
@@ -835,6 +801,13 @@ def reconcile_locked(cfg: dict, force: bool = False, retry_failed: bool = False,
         ):
             raise RuntimeError("Master library and second library resolve to overlapping folders")
         files, dirs, skipped_invalid = walk_library(master)
+        # The second library contains audio only; non-audio files are left out.
+        files = {rel: full for rel, full in files.items() if is_audio_rel(rel)}
+        dirs = set()
+        for rel in files:
+            parts = rel.split("/")[:-1]
+            for index in range(1, len(parts) + 1):
+                dirs.add("/".join(parts[:index]))
 
         source_sigs = {}
         for rel in sorted(list(files)):
@@ -848,7 +821,7 @@ def reconcile_locked(cfg: dict, force: bool = False, retry_failed: bool = False,
         set_transcode(total=total, done=0, phase="scanning")
         cutoff_kbps = cfg["bitrate_threshold_kbps"] * (1.0 + BITRATE_BUFFER_RATIO)
 
-        # Pass 1: decide copy/symlink/transcode for every source file.
+        # Pass 1: decide symlink vs transcode for every audio file.
         decisions = {}
         probed_errors = []
         ordered_files = sorted(files)
@@ -903,7 +876,6 @@ def reconcile_locked(cfg: dict, force: bool = False, retry_failed: bool = False,
                             probed_errors.append(f"{safe_text(rel)}: {safe_text(exc)}")
                             bitrate = None
                 wants = bitrate is not None and bitrate > cutoff_kbps
-                entry_type = "transcode" if wants else ("symlink" if ext in AUDIO_EXTS else "copy")
                 entry = {
                     "source_size": size,
                     "source_mtime_ns": mtime_ns,
@@ -911,7 +883,7 @@ def reconcile_locked(cfg: dict, force: bool = False, retry_failed: bool = False,
                     "bitrate_kbps": round(bitrate, 3) if isinstance(bitrate, (int, float)) else None,
                     "probed": True,
                     "wants_transcode": bool(wants),
-                    "type": entry_type,
+                    "type": "transcode" if wants else "symlink",
                     "output": "" if wants else rel,
                     "error": None,
                 }
@@ -926,11 +898,6 @@ def reconcile_locked(cfg: dict, force: bool = False, retry_failed: bool = False,
         target_ext = FORMATS[cfg["transcode_format"]]["ext"]
         for rel in ordered_files:
             entry = decisions[rel]
-            if not is_audio_rel(rel):
-                entry["type"] = "copy"
-                entry["wants_transcode"] = False
-                entry["output"] = rel
-                continue
             if entry.get("type") == "symlink":
                 entry["output"] = rel
                 continue
@@ -988,7 +955,7 @@ def reconcile_locked(cfg: dict, force: bool = False, retry_failed: bool = False,
             if full_dir:
                 os.makedirs(full_dir, exist_ok=True)
 
-        # Pass 3: apply copies/symlinks/reuse quickly, then run needed transcodes in parallel.
+        # Pass 3: apply symlinks/reuse quickly, then run needed transcodes in parallel.
         apply_total = len(ordered_files)
         set_transcode(phase="updating", done=0, total=apply_total, current="")
         apply_errors = []
@@ -1022,18 +989,6 @@ def reconcile_locked(cfg: dict, force: bool = False, retry_failed: bool = False,
                     entry["error"] = message
                     apply_errors.append(f"{safe_text(rel)}: {message}")
                     log_event("transcode", f"Could not link {safe_text(rel)}: {message}", "error")
-                mark_done(rel)
-
-            elif entry.get("type") == "copy":
-                try:
-                    if copy_file(out_full, full_src):
-                        changes += 1
-                    entry["error"] = None
-                except OSError as exc:
-                    message = safe_text(exc)
-                    entry["error"] = message
-                    apply_errors.append(f"{safe_text(rel)}: {message}")
-                    log_event("transcode", f"Could not copy {safe_text(rel)}: {message}", "error")
                 mark_done(rel)
 
             elif entry.get("type") == "transcode":
@@ -1123,7 +1078,6 @@ def reconcile_locked(cfg: dict, force: bool = False, retry_failed: bool = False,
             "total": total,
             "transcoded": stats["transcoded"],
             "symlinked": stats["symlinked"],
-            "copied": stats["copied"],
             "errors": stats["errors"],
             "changed": changes,
             "skipped_invalid": len(skipped_invalid),
@@ -1136,8 +1090,7 @@ def reconcile_locked(cfg: dict, force: bool = False, retry_failed: bool = False,
             transcode_status["last_scan"] = time.time()
             transcode_status["last_error"] = None
             transcode_status["last_summary"] = (
-                f"{total} files: {stats['transcoded']} transcoded, {stats['symlinked']} linked, "
-                f"{stats['copied']} copied"
+                f"{total} files: {stats['transcoded']} transcoded, {stats['symlinked']} linked"
                 + (f", {stats['errors']} problems" if stats["errors"] else "")
             )
         if origin == "manual" or changes or apply_errors or probed_errors:
@@ -1147,7 +1100,7 @@ def reconcile_locked(cfg: dict, force: bool = False, retry_failed: bool = False,
             log_event(
                 "transcode",
                 f"Second library {verb}: {total} files, {stats['transcoded']} transcoded, "
-                f"{stats['symlinked']} linked, {stats['copied']} copied{problems}{suffix}",
+                f"{stats['symlinked']} linked{problems}{suffix}",
             )
             if skipped_invalid:
                 sample = ", ".join(skipped_invalid[:3])

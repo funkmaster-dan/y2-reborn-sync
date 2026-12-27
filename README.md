@@ -6,7 +6,7 @@
 
 **Mirror your music library onto a Y2Reborn player over Wi-Fi Share — with optional pre-emptive transcoding.**
 
-Y2 Library Sync is a small self-hosted web app for keeping a Y2Reborn player's music in sync with a master library. Put the player into **Wi-Fi Share** mode, enter its address and six-digit code in the browser, and the app mirrors your library onto the player. Enable transcoding and it first builds a second library with high-bitrate tracks converted to a smaller format, other audio symlinked, and non-audio files copied — saving space and bandwidth on the player without touching your originals.
+Y2 Library Sync is a small self-hosted web app for keeping a Y2Reborn player's music in sync with a master library. Put the player into **Wi-Fi Share** mode, enter its address and six-digit code in the browser, and the app mirrors your library onto the player. Enable transcoding and it first builds a second library with high-bitrate tracks converted to a smaller format and other audio symlinked, ignoring non-audio files — saving space and bandwidth on the player without touching your originals.
 
 ![Y2 Library Sync dashboard](docs/screenshots/dashboard.png)
 
@@ -14,7 +14,7 @@ Y2 Library Sync is a small self-hosted web app for keeping a Y2Reborn player's m
 
 - **One-way mirror sync** — adds new files, updates changed files, and removes files on the player that are no longer in the library. Files outside the configured destination folder are never touched.
 - **Uses the player's built-in Wi-Fi Share** — no USB cable, no custom firmware, no companion app on the player. The six-digit share code is used for the session and never stored or logged.
-- **Optional pre-emptive transcodes** — choose a bitrate threshold, output format (Opus, MP3, Ogg Vorbis, M4A/AAC, AAC) and quality. Bitrate is measured from the audio stream with a **5% headroom** above the threshold, so nominal 320 kbps files stay untouched at a 320 setting. Files above the cutoff are transcoded into a second library; remaining audio files become relative symlinks to the master library, and non-audio files (cover art, lyrics, playlists) are copied instead of symlinked. Transcodes run in parallel with up to 4 workers by default (configurable 1–16 in Settings).
+- **Optional pre-emptive transcodes** — choose a bitrate threshold, output format (Opus, MP3, Ogg Vorbis, M4A/AAC, AAC) and quality. Bitrate is measured from the audio stream with a **5% headroom** above the threshold, so nominal 320 kbps files stay untouched at a 320 setting. Files above the cutoff are transcoded into a second library; remaining audio files become relative symlinks to the master library, and non-audio files (cover art, lyrics, playlists, archives) are ignored so they are never symlinked or synced. Transcodes run in parallel with up to 4 workers by default (configurable 1–16 in Settings).
 - **Live watcher + manual scan** — the second library updates automatically when the master library changes, or on demand with **Scan & transcode now**.
 - **Resumable scans** — progress is checkpointed to `/data/manifest.json` about every 20 seconds and after planning. Restarting the container resumes the scan/transcode instead of starting over.
 - **Web UI with live progress and activity log** — see scan counts, upload progress, the current file, and a readable history of syncs and warnings.
@@ -34,24 +34,22 @@ Y2 Library Sync is a small self-hosted web app for keeping a Y2Reborn player's m
 flowchart LR
     M["Master library (/music)"] -->|bitrate above threshold| T["ffmpeg transcode"]
     M -->|other audio| S["relative symlink"]
-    M -->|non-audio files| C["copied"]
     T --> L["Second library (/transcoded)"]
     S --> L
-    C --> L
     L -->|one-way mirror| P["Y2Reborn player (Wi-Fi Share)"]
 ```
 
 - **With transcoding off**, sync mirrors the master library directly.
 - **With transcoding on**, sync first brings the second library up to date, then mirrors that:
-  - Audio files whose bitrate exceeds the threshold by more than 5% are transcoded with `ffmpeg` to the configured format and quality bitrate (for example, a 320 kbps threshold transcodes above 336 kbps). Bitrate is read from the audio stream's `bit_rate`; if ffprobe doesn't report one (typical for lossless files), the container bitrate or file size/duration is used as a fallback. Up to `transcode_workers` files are transcoded in parallel. Tags are preserved; embedded cover art is dropped (folder artwork such as `cover.jpg` is copied and synced normally).
+  - Audio files whose bitrate exceeds the threshold by more than 5% are transcoded with `ffmpeg` to the configured format and quality bitrate (for example, a 320 kbps threshold transcodes above 336 kbps). Bitrate is read from the audio stream's `bit_rate`; if ffprobe doesn't report one (typical for lossless files), the container bitrate or file size/duration is used as a fallback. Up to `transcode_workers` files are transcoded in parallel. Tags are preserved; embedded cover art is dropped.
   - Other audio files — those at or below the effective cutoff, or whose bitrate could not be read — are relative symlinks pointing back to the master file, so they take no extra space.
-  - Non-audio files — cover art, lyrics, playlists — are copied into the second library instead of symlinked.
+  - Non-audio files — cover art, lyrics, playlists, archives — are ignored: they are never symlinked into the second library or synced to the player.
   - If a transcode output name would collide with another library file, the original extension is appended (for example `song.flac.opus`) so two sources never overwrite each other.
   - A failed transcode falls back to linking the original file and counts under **problems**. **Scan & transcode now** retries failed transcodes.
   - The watcher checks the master library every N seconds (default 10) and picks up new, changed and deleted files. Changing transcode settings starts a rebuild on the next watcher tick or manual scan.
 - **Checkpoints & resume:** the manifest is written atomically every ~20 seconds during probing/transcoding and immediately after a complete scan plan is built. Completed probe decisions and transcoded outputs survive a container restart, so only the remaining work is done. Leftover hidden ffmpeg temp files from an interrupted run are cleaned up automatically.
 - **Sync state** records the last uploaded size and mtime per file, so same-size edits are re-uploaded too. Extra files and folders inside the destination folder on the player are removed; hidden names are skipped.
-- **Relative symlinks** stay valid inside Docker (`/music` ↔ `/transcoded`) and also resolve on the host when the master and second library are mounted side-by-side (as in the included `docker-compose.yml`). Non-audio files are copied rather than symlinked.
+- **Relative symlinks** stay valid inside Docker (`/music` ↔ `/transcoded`) and also resolve on the host when the master and second library are mounted side-by-side (as in the included `docker-compose.yml`). The second library contains audio files only.
 
 ## 🚀 Installation
 
@@ -77,7 +75,7 @@ The included `docker-compose.yml` uses these relative folders:
 | Host folder | Container path | Purpose |
 | --- | --- | --- |
 | `./music` | `/music` (read-only) | Master music library |
-| `./transcoded` | `/transcoded` | Second library: transcoded files, relative audio symlinks and copied non-audio files |
+| `./transcoded` | `/transcoded` | Second library: transcoded files and relative audio symlinks (audio only) |
 | `./data` | `/data` | `config.json`, `manifest.json`, `sync_state.json` |
 
 ### Using existing folders (for example on a NAS or media server)
