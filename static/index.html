@@ -221,6 +221,9 @@
             <label>Output quality bitrate (kbps)
               <input id="bitrate" type="number" min="32" max="512" step="1">
             </label>
+            <label>Parallel transcodes (workers)
+              <input id="transcode-workers" type="number" min="1" max="16" step="1" title="Number of ffmpeg files to transcode at once">
+            </label>
             <label>Watch interval (seconds)
               <input id="watch-interval" type="number" min="2" max="3600" step="1">
             </label>
@@ -303,6 +306,7 @@
     $('threshold').value = cfg.bitrate_threshold_kbps;
     $('format').value = cfg.transcode_format || 'opus';
     $('bitrate').value = cfg.transcode_bitrate_kbps;
+    $('transcode-workers').value = cfg.transcode_workers;
     $('watch-interval').value = cfg.watch_interval_seconds;
   }
 
@@ -317,6 +321,7 @@
       bitrate_threshold_kbps: Number($('threshold').value),
       transcode_format: $('format').value,
       transcode_bitrate_kbps: Number($('bitrate').value),
+      transcode_workers: Number($('transcode-workers').value),
       watch_interval_seconds: Number($('watch-interval').value)
     };
   }
@@ -332,10 +337,12 @@
     if (config.transcode_enabled) {
       const threshold = Number(config.bitrate_threshold_kbps);
       const cutoff = Math.round(threshold * 1.05 * 10) / 10;
+      const workerCount = Number(config.transcode_workers) || 1;
       $('transcode-note').textContent =
         'Audio streams above ' + cutoff + ' kbps (' + threshold + ' kbps threshold + 5% buffer) are transcoded to ' +
         String(config.transcode_format).toUpperCase() + ' at ' + config.transcode_bitrate_kbps +
-        ' kbps; everything else is symlinked into ' + config.render_dir +
+        ' kbps with up to ' + workerCount + ' parallel worker' + (workerCount === 1 ? '' : 's') +
+        '; everything else is symlinked into ' + config.render_dir +
         '. The watcher checks for changes every ' + config.watch_interval_seconds + ' s.';
     } else {
       $('transcode-note').textContent =

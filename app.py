@@ -9,6 +9,7 @@ everything else). Standard library only; ffmpeg/ffprobe are used for transcoding
 from __future__ import annotations
 
 import collections
+import concurrent.futures
 import copy
 import http.client
 import json
@@ -34,6 +35,8 @@ MANIFEST_PATH = DATA_DIR / "manifest.json"
 SYNC_STATE_PATH = DATA_DIR / "sync_state.json"
 PORT = int(os.environ.get("PORT", "8080"))
 
+DEFAULT_TRANSCODE_WORKERS = max(1, min(4, os.cpu_count() or 1))
+
 DEFAULT_CONFIG = {
     "master_dir": "/music",
     "render_dir": "/transcoded",
@@ -44,6 +47,7 @@ DEFAULT_CONFIG = {
     "bitrate_threshold_kbps": 320,
     "transcode_format": "opus",
     "transcode_bitrate_kbps": 192,
+    "transcode_workers": DEFAULT_TRANSCODE_WORKERS,
     "watch_interval_seconds": 10,
 }
 
@@ -299,6 +303,10 @@ def normalize_config(raw) -> dict:
     if not 32 <= bitrate <= max_kbps:
         raise ValueError(f"Output bitrate for {fmt} must be between 32 and {max_kbps} kbps")
 
+    workers = as_int(merged["transcode_workers"], "Parallel transcodes")
+    if not 1 <= workers <= 16:
+        raise ValueError("Parallel transcodes must be between 1 and 16")
+
     interval = as_int(merged["watch_interval_seconds"], "Watch interval")
     if not 2 <= interval <= 3600:
         raise ValueError("Watch interval must be between 2 and 3600 seconds")
@@ -313,6 +321,7 @@ def normalize_config(raw) -> dict:
         "bitrate_threshold_kbps": threshold,
         "transcode_format": fmt,
         "transcode_bitrate_kbps": bitrate,
+        "transcode_workers": workers,
         "watch_interval_seconds": interval,
     }
 
@@ -934,11 +943,20 @@ def reconcile_locked(cfg: dict, force: bool = False, retry_failed: bool = False,
             if full_dir:
                 os.makedirs(full_dir, exist_ok=True)
 
-        # Pass 3: create symlinks and run needed transcodes.
+        # Pass 3: apply symlinks/reuse quickly, then run needed transcodes in parallel.
         apply_total = len(ordered_files)
         set_transcode(phase="updating", done=0, total=apply_total, current="")
         apply_errors = []
-        for index, rel in enumerate(ordered_files, 1):
+        done_count = 0
+        transcode_jobs = []
+
+        def mark_done(rel: str) -> None:
+            nonlocal done_count
+            done_count += 1
+            set_transcode(done=done_count, current=safe_text(rel))
+            checkpoint(decisions)
+
+        for rel in ordered_files:
             entry = decisions[rel]
             full_src = files[rel]
             out_rel = entry.get("output")
@@ -947,7 +965,7 @@ def reconcile_locked(cfg: dict, force: bool = False, retry_failed: bool = False,
                 message = "Invalid output path"
                 entry["error"] = message
                 apply_errors.append(f"{safe_text(rel)}: {message}")
-                set_transcode(done=index)
+                mark_done(rel)
                 continue
 
             if entry.get("type") == "symlink":
@@ -959,6 +977,7 @@ def reconcile_locked(cfg: dict, force: bool = False, retry_failed: bool = False,
                     entry["error"] = message
                     apply_errors.append(f"{safe_text(rel)}: {message}")
                     log_event("transcode", f"Could not link {safe_text(rel)}: {message}", "error")
+                mark_done(rel)
 
             elif entry.get("type") == "transcode":
                 prev = prev_entries.get(rel)
@@ -975,16 +994,53 @@ def reconcile_locked(cfg: dict, force: bool = False, retry_failed: bool = False,
                     and not os.path.islink(out_full)
                     and os.path.getsize(out_full) > 0
                 )
-                if not can_reuse:
-                    set_transcode(current=safe_text(rel))
+                if can_reuse:
+                    mark_done(rel)
+                else:
+                    transcode_jobs.append((rel, full_src, out_rel, out_full))
+            else:
+                entry["error"] = entry.get("error") or "Unknown entry type"
+                mark_done(rel)
+
+        if transcode_jobs:
+            def transcode_job(job):
+                rel, full_src, out_rel, out_full = job
+                try:
+                    run_ffmpeg_transcode(
+                        full_src, out_full, cfg["transcode_format"], cfg["transcode_bitrate_kbps"]
+                    )
+                except Exception as exc:
+                    message = safe_text(exc) or "Transcode failed"
+                    if out_rel != rel:
+                        remove_render_file(render, out_rel)
+                    link_error = None
+                    created_link = False
+                    fallback_full = safe_join(render, rel)
                     try:
-                        run_ffmpeg_transcode(
-                            full_src, out_full, cfg["transcode_format"], cfg["transcode_bitrate_kbps"]
-                        )
+                        if fallback_full and make_symlink(fallback_full, full_src):
+                            created_link = True
+                    except OSError as link_exc:
+                        link_error = safe_text(link_exc)
+                    return rel, message, created_link, link_error
+                return rel, None, True, None
+
+            workers = max(
+                1,
+                min(int(cfg.get("transcode_workers", DEFAULT_TRANSCODE_WORKERS)), len(transcode_jobs)),
+            )
+            set_transcode(current=f"Transcoding {len(transcode_jobs)} files ({workers} workers)")
+            with concurrent.futures.ThreadPoolExecutor(
+                max_workers=workers, thread_name_prefix="y2transcode"
+            ) as executor:
+                futures = [executor.submit(transcode_job, job) for job in transcode_jobs]
+                for future in concurrent.futures.as_completed(futures):
+                    rel, message, changed, link_error = future.result()
+                    entry = decisions[rel]
+                    if message is None:
                         entry["error"] = None
-                        changes += 1
-                    except Exception as exc:
-                        message = safe_text(exc) or "Transcode failed"
+                        if changed:
+                            changes += 1
+                    else:
                         entry["type"] = "symlink"
                         entry["output"] = rel
                         entry["error"] = message
@@ -994,22 +1050,15 @@ def reconcile_locked(cfg: dict, force: bool = False, retry_failed: bool = False,
                             f"Transcode failed for {safe_text(rel)}: {message}; linking the original instead",
                             "error",
                         )
-                        if out_rel != rel:
-                            remove_render_file(render, out_rel)
-                        fallback_full = safe_join(render, rel)
-                        try:
-                            if fallback_full and make_symlink(fallback_full, full_src):
-                                changes += 1
-                        except OSError as link_exc:
+                        if link_error:
                             log_event(
                                 "transcode",
-                                f"Could not link {safe_text(rel)} after transcode failure: {safe_text(link_exc)}",
+                                f"Could not link {safe_text(rel)} after transcode failure: {link_error}",
                                 "error",
                             )
-            else:
-                entry["error"] = entry.get("error") or "Unknown entry type"
-            set_transcode(done=index, current=safe_text(rel))
-            checkpoint(decisions)
+                        if changed:
+                            changes += 1
+                    mark_done(rel)
 
         checkpoint(decisions, force_write=True)
         stats = manifest_stats(decisions)

@@ -14,7 +14,7 @@ Y2 Library Sync is a small self-hosted web app for keeping a Y2Reborn player's m
 
 - **One-way mirror sync** — adds new files, updates changed files, and removes files on the player that are no longer in the library. Files outside the configured destination folder are never touched.
 - **Uses the player's built-in Wi-Fi Share** — no USB cable, no custom firmware, no companion app on the player. The six-digit share code is used for the session and never stored or logged.
-- **Optional pre-emptive transcodes** — choose a bitrate threshold, output format (Opus, MP3, Ogg Vorbis, M4A/AAC, AAC) and quality. Bitrate is measured from the audio stream with a **5% headroom** above the threshold, so nominal 320 kbps files stay untouched at a 320 setting. Files above the cutoff are transcoded into a second library; every other file becomes a relative symlink to the master library.
+- **Optional pre-emptive transcodes** — choose a bitrate threshold, output format (Opus, MP3, Ogg Vorbis, M4A/AAC, AAC) and quality. Bitrate is measured from the audio stream with a **5% headroom** above the threshold, so nominal 320 kbps files stay untouched at a 320 setting. Files above the cutoff are transcoded into a second library; every other file becomes a relative symlink to the master library. Transcodes run in parallel with up to 4 workers by default (configurable 1–16 in Settings).
 - **Live watcher + manual scan** — the second library updates automatically when the master library changes, or on demand with **Scan & transcode now**.
 - **Resumable scans** — progress is checkpointed to `/data/manifest.json` about every 20 seconds and after planning. Restarting the container resumes the scan/transcode instead of starting over.
 - **Web UI with live progress and activity log** — see scan counts, upload progress, the current file, and a readable history of syncs and warnings.
@@ -41,7 +41,7 @@ flowchart LR
 
 - **With transcoding off**, sync mirrors the master library directly.
 - **With transcoding on**, sync first brings the second library up to date, then mirrors that:
-  - Audio files whose bitrate exceeds the threshold by more than 5% are transcoded with `ffmpeg` to the configured format and quality bitrate (for example, a 320 kbps threshold transcodes above 336 kbps). Bitrate is read from the audio stream's `bit_rate`; if ffprobe doesn't report one (typical for lossless files), the container bitrate or file size/duration is used as a fallback. Tags are preserved; embedded cover art is dropped (folder artwork such as `cover.jpg` is symlinked and synced normally).
+  - Audio files whose bitrate exceeds the threshold by more than 5% are transcoded with `ffmpeg` to the configured format and quality bitrate (for example, a 320 kbps threshold transcodes above 336 kbps). Bitrate is read from the audio stream's `bit_rate`; if ffprobe doesn't report one (typical for lossless files), the container bitrate or file size/duration is used as a fallback. Up to `transcode_workers` files are transcoded in parallel. Tags are preserved; embedded cover art is dropped (folder artwork such as `cover.jpg` is symlinked and synced normally).
   - Everything else — files at or below the effective cutoff, non-audio files, cover art, lyrics, playlists — is a relative symlink pointing back to the master file, so it takes no extra space.
   - If a transcode output name would collide with another library file, the original extension is appended (for example `song.flac.opus`) so two sources never overwrite each other.
   - A failed transcode falls back to linking the original file and counts under **problems**. **Scan & transcode now** retries failed transcodes.
@@ -153,6 +153,7 @@ Settings are stored in `/data/config.json` and can be edited in the web UI:
 | `bitrate_threshold_kbps` | `320` | Files more than 5% above this bitrate are transcoded (audio-stream bitrate) |
 | `transcode_format` | `opus` | `opus`, `mp3`, `ogg`, `m4a`, `aac` |
 | `transcode_bitrate_kbps` | `192` | 32–320 for mp3, up to 510/512 for other formats |
+| `transcode_workers` | `4` | Parallel ffmpeg transcodes (1–16); default is up to 4 based on CPU count |
 | `watch_interval_seconds` | `10` | Watcher poll interval (2–3600 seconds) |
 
 ## 🩺 Troubleshooting
