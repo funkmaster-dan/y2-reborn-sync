@@ -1,0 +1,604 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Y2 Library Sync</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f2f5f8;
+    --card: #ffffff;
+    --fg: #1b2430;
+    --muted: #667487;
+    --border: #d9e1ea;
+    --accent: #2e67d3;
+    --accent-fg: #ffffff;
+    --ok: #15804a;
+    --warn: #a96800;
+    --err: #c23a2f;
+    --track: #e4ebf2;
+    --log-bg: #f7f9fb;
+    --input-bg: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #10141a;
+      --card: #19202a;
+      --fg: #e6edf5;
+      --muted: #95a3b5;
+      --border: #2b3544;
+      --accent: #4b8cff;
+      --accent-fg: #08111f;
+      --ok: #46c381;
+      --warn: #e3a63d;
+      --err: #f17166;
+      --track: #283241;
+      --log-bg: #121820;
+      --input-bg: #121820;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.45;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 24px 16px 48px; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 12px; margin-bottom: 18px;
+  }
+  h1 { font-size: 1.55rem; margin: 0; letter-spacing: -0.01em; }
+  header p { margin: 2px 0 0; color: var(--muted); font-size: 0.92rem; }
+  .pills { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pill {
+    font-size: 0.78rem; font-weight: 600; padding: 4px 10px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--muted); white-space: nowrap;
+  }
+  .pill.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); }
+  .pill.busy { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+  .pill.err { color: var(--err); border-color: color-mix(in srgb, var(--err) 50%, var(--border)); }
+  main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  @media (max-width: 820px) { main { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 18px; box-shadow: 0 1px 2px rgba(0,0,0,0.04); min-width: 0;
+  }
+  .card.wide { grid-column: 1 / -1; }
+  h2 { font-size: 1.05rem; margin: 0 0 12px; }
+  h3 { font-size: 0.9rem; margin: 16px 0 8px; color: var(--muted); font-weight: 600; }
+  label { display: block; font-size: 0.82rem; color: var(--muted); font-weight: 600; }
+  input[type="text"], input[type="number"], input[type="password"], select {
+    width: 100%; margin-top: 4px; padding: 8px 10px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--input-bg); color: var(--fg);
+    font: inherit; font-size: 0.94rem;
+  }
+  input:focus, select:focus { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
+  .row { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 560px) { .row, .grid { grid-template-columns: 1fr; } }
+  fieldset { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px 14px; margin: 16px 0 0; }
+  legend { font-size: 0.85rem; font-weight: 700; padding: 0 6px; }
+  .check { display: flex; align-items: center; gap: 8px; color: var(--fg); font-weight: 600; margin-bottom: 10px; }
+  .check input { width: 17px; height: 17px; margin: 0; accent-color: var(--accent); }
+  .actions { display: flex; align-items: center; gap: 12px; margin-top: 14px; flex-wrap: wrap; }
+  button {
+    font: inherit; font-size: 0.9rem; font-weight: 650; border-radius: 8px; padding: 8px 14px;
+    border: 1px solid var(--border); background: var(--input-bg); color: var(--fg); cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  button.primary:hover:not(:disabled) { filter: brightness(1.06); }
+  button:disabled { opacity: 0.55; cursor: default; }
+  .hint { color: var(--muted); font-size: 0.84rem; margin: 10px 0 0; }
+  .error { color: var(--err); font-size: 0.87rem; margin: 10px 0 0; font-weight: 550; }
+  .destination {
+    margin: 12px 0 10px; padding: 9px 11px; border-radius: 8px; background: var(--log-bg);
+    border: 1px solid var(--border); font-size: 0.86rem; word-break: break-all;
+  }
+  .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+  @media (max-width: 480px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .stat { background: var(--log-bg); border: 1px solid var(--border); border-radius: 9px; padding: 9px 10px; }
+  .stat b { display: block; font-size: 1.25rem; line-height: 1.2; }
+  .stat span { font-size: 0.75rem; color: var(--muted); font-weight: 600; }
+  .stat.bad b { color: var(--err); }
+  .progress { margin-top: 12px; }
+  .progress-head { display: flex; justify-content: space-between; gap: 10px; font-size: 0.82rem; color: var(--muted); }
+  .bar { height: 8px; background: var(--track); border-radius: 999px; overflow: hidden; margin-top: 6px; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 999px; transition: width 0.25s ease; }
+  .current { font-size: 0.8rem; color: var(--muted); margin-top: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 1.15em; }
+  .last { margin-top: 10px; font-size: 0.84rem; color: var(--muted); }
+  .last.ok { color: var(--ok); }
+  .last.bad { color: var(--err); font-weight: 550; }
+  .log {
+    max-height: 270px; overflow: auto; background: var(--log-bg); border: 1px solid var(--border);
+    border-radius: 9px; padding: 8px 10px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.78rem; line-height: 1.5;
+  }
+  .log-line { display: flex; gap: 8px; align-items: baseline; white-space: pre-wrap; word-break: break-word; }
+  .log-time { color: var(--muted); flex: none; }
+  .log-src { color: var(--accent); flex: none; min-width: 5.5em; }
+  .log-line.warning .log-msg { color: var(--warn); }
+  .log-line.error .log-msg { color: var(--err); }
+  .empty-log { color: var(--muted); font-family: inherit; font-size: 0.84rem; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Y2 Library Sync</h1>
+      <p>One-way mirror of your music library to a Y2Reborn player in Wi-Fi Share mode.</p>
+    </div>
+    <div class="pills">
+      <span id="pill-watcher" class="pill muted">Watcher off</span>
+      <span id="pill-transcode" class="pill muted">Transcoding off</span>
+      <span id="pill-sync" class="pill muted">Not synced</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>Sync to player</h2>
+      <div class="row">
+        <label>Player address
+          <input id="device-address" type="text" spellcheck="false" autocomplete="off" placeholder="192.168.1.23 or host:port">
+        </label>
+        <label>Wi-Fi Share code
+          <input id="share-code" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" placeholder="6 digits">
+        </label>
+      </div>
+      <div id="sync-destination" class="destination"></div>
+      <button id="sync-btn" class="primary" type="button">Sync now</button>
+      <p class="hint">On the player open <b>Settings → Library → Wi-Fi Share</b>, then enter the address and the six-digit code shown there. Sync mirrors the selected library into the destination folder: new tracks are added, changed tracks updated and extra files in that folder removed. The code is never stored.</p>
+      <div id="sync-progress" class="progress" hidden>
+        <div class="progress-head"><span id="sync-phase"></span><span id="sync-counts"></span></div>
+        <div class="bar"><i id="sync-bar"></i></div>
+        <div id="sync-current" class="current"></div>
+      </div>
+      <div id="sync-last" class="last muted">No sync yet.</div>
+      <p id="sync-error" class="error" hidden></p>
+    </section>
+
+    <section class="card">
+      <h2>Second library &amp; transcoding</h2>
+      <div class="stats">
+        <div class="stat"><b id="stat-total">0</b><span>master files</span></div>
+        <div class="stat"><b id="stat-transcoded">0</b><span>transcoded</span></div>
+        <div class="stat"><b id="stat-symlinked">0</b><span>symlinked</span></div>
+        <div class="stat bad"><b id="stat-errors">0</b><span>problems</span></div>
+      </div>
+      <button id="scan-btn" type="button">Scan &amp; transcode now</button>
+      <div id="transcode-progress" class="progress" hidden>
+        <div class="progress-head"><span id="transcode-phase"></span><span id="transcode-counts"></span></div>
+        <div class="bar"><i id="transcode-bar"></i></div>
+        <div id="transcode-current" class="current"></div>
+      </div>
+      <div id="transcode-last" class="last muted">No scan yet.</div>
+      <p id="transcode-note" class="hint"></p>
+      <p id="scan-error" class="error" hidden></p>
+    </section>
+
+    <section class="card wide">
+      <h2>Settings</h2>
+      <form id="settings-form">
+        <div class="grid">
+          <label>Master library folder (in this container)
+            <input id="master-dir" type="text" spellcheck="false" autocomplete="off">
+          </label>
+          <label>Second library folder (in this container)
+            <input id="render-dir" type="text" spellcheck="false" autocomplete="off">
+          </label>
+          <label>Destination storage on the player
+            <select id="storage-key">
+              <option value="internal">Internal Storage</option>
+              <option value="sd">SD Card</option>
+            </select>
+          </label>
+          <label>Destination folder on the player (e.g. / or /Music)
+            <input id="remote-path" type="text" spellcheck="false" autocomplete="off" placeholder="/">
+          </label>
+        </div>
+        <fieldset>
+          <legend>Pre-emptive transcoding</legend>
+          <label class="check"><input id="transcode-enabled" type="checkbox"> Enable transcoding and watch the master library</label>
+          <div class="grid">
+            <label>Transcode files above bitrate (kbps)
+              <input id="threshold" type="number" min="32" max="4096" step="1">
+            </label>
+            <label>Output format
+              <select id="format">
+                <option value="opus">Opus (.opus)</option>
+                <option value="mp3">MP3 (.mp3)</option>
+                <option value="ogg">Ogg Vorbis (.ogg)</option>
+                <option value="m4a">M4A / AAC (.m4a)</option>
+                <option value="aac">AAC (.aac)</option>
+              </select>
+            </label>
+            <label>Output quality bitrate (kbps)
+              <input id="bitrate" type="number" min="32" max="512" step="1">
+            </label>
+            <label>Watch interval (seconds)
+              <input id="watch-interval" type="number" min="2" max="3600" step="1">
+            </label>
+          </div>
+        </fieldset>
+        <div class="actions">
+          <button id="save-btn" class="primary" type="submit">Save settings</button>
+          <span id="settings-saved" class="hint"></span>
+        </div>
+        <p id="settings-error" class="error" hidden></p>
+      </form>
+      <p class="hint">Paths are inside the container: mount your music at <code>/music</code>, the second library at <code>/transcoded</code> and state at <code>/data</code> (see docker-compose.yml). When transcoding is enabled, sync uses the second library: files above the threshold are transcoded, all other files are relative symlinks to the master library.</p>
+    </section>
+
+    <section class="card wide">
+      <h2>Activity</h2>
+      <div id="log" class="log"><div class="empty-log">No activity yet.</div></div>
+    </section>
+  </main>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  const $ = function (id) { return document.getElementById(id); };
+  let config = null;
+  let configDirty = false;
+  let pollTimer = null;
+  let polling = false;
+  let lastLogKey = '';
+  let localSyncError = '';
+  let localScanError = '';
+
+  function fmtBytes(n) {
+    let value = Number(n) || 0;
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let unit = 0;
+    while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
+    return (unit && value < 100 ? value.toFixed(1) : Math.round(value)) + ' ' + units[unit];
+  }
+
+  function fmtDate(seconds) {
+    if (!seconds) return 'never';
+    const d = new Date(seconds * 1000);
+    return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }
+
+  function showError(id, message) {
+    const el = $(id);
+    if (!message) { el.hidden = true; el.textContent = ''; }
+    else { el.hidden = false; el.textContent = message; }
+  }
+
+  async function api(path, options) {
+    const opts = Object.assign({ cache: 'no-store' }, options || {});
+    if (opts.body && typeof opts.body !== 'string') opts.body = JSON.stringify(opts.body);
+    if (opts.body) opts.headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+    const response = await fetch(path, opts);
+    const text = await response.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch (e) { data = { error: text }; }
+    if (!response.ok) throw new Error((data && data.error) || text || ('Request failed (' + response.status + ')'));
+    return data;
+  }
+
+  function setPill(id, text, cls) {
+    const el = $(id);
+    el.textContent = text;
+    el.className = 'pill ' + (cls || 'muted');
+  }
+
+  function fillForm(cfg) {
+    $('master-dir').value = cfg.master_dir || '';
+    $('render-dir').value = cfg.render_dir || '';
+    $('device-address').value = cfg.device_address || '';
+    $('storage-key').value = cfg.storage_key || 'internal';
+    $('remote-path').value = cfg.remote_path || '/';
+    $('transcode-enabled').checked = !!cfg.transcode_enabled;
+    $('threshold').value = cfg.bitrate_threshold_kbps;
+    $('format').value = cfg.transcode_format || 'opus';
+    $('bitrate').value = cfg.transcode_bitrate_kbps;
+    $('watch-interval').value = cfg.watch_interval_seconds;
+  }
+
+  function readForm() {
+    return {
+      master_dir: $('master-dir').value.trim(),
+      render_dir: $('render-dir').value.trim(),
+      device_address: $('device-address').value.trim(),
+      storage_key: $('storage-key').value,
+      remote_path: $('remote-path').value.trim() || '/',
+      transcode_enabled: $('transcode-enabled').checked,
+      bitrate_threshold_kbps: Number($('threshold').value),
+      transcode_format: $('format').value,
+      transcode_bitrate_kbps: Number($('bitrate').value),
+      watch_interval_seconds: Number($('watch-interval').value)
+    };
+  }
+
+  function updateSummary() {
+    if (!config) return;
+    const source = config.transcode_enabled
+      ? config.render_dir + ' (second library)'
+      : config.master_dir + ' (master library)';
+    let text = source + '  →  ' + config.storage_key + ':' + config.remote_path;
+    if (configDirty) text += '   (save settings to apply changes)';
+    $('sync-destination').textContent = text;
+    if (config.transcode_enabled) {
+      $('transcode-note').textContent =
+        'Files above ' + config.bitrate_threshold_kbps + ' kbps are transcoded to ' +
+        String(config.transcode_format).toUpperCase() + ' at ' + config.transcode_bitrate_kbps +
+        ' kbps; everything else is symlinked into ' + config.render_dir +
+        '. The watcher checks for changes every ' + config.watch_interval_seconds + ' s.';
+    } else {
+      $('transcode-note').textContent =
+        'Pre-emptive transcoding is off. Sync uploads ' + config.master_dir + ' directly to the player.';
+    }
+  }
+
+  async function saveConfig(quiet) {
+    showError('settings-error', '');
+    try {
+      const saved = await api('/api/config', { method: 'POST', body: JSON.stringify(readForm()) });
+      config = saved;
+      fillForm(saved);
+      configDirty = false;
+      $('settings-saved').textContent = 'Saved';
+      if (!quiet) {
+        setTimeout(function () {
+          if (!configDirty && $('settings-saved').textContent === 'Saved') $('settings-saved').textContent = '';
+        }, 2500);
+      }
+      updateSummary();
+      return saved;
+    } catch (err) {
+      $('settings-saved').textContent = '';
+      showError('settings-error', err.message);
+      throw err;
+    }
+  }
+
+  function renderStatus(status) {
+    const tc = status.transcode || {};
+    const sy = status.sync || {};
+    const watcher = status.watcher || {};
+    const stats = tc.stats || {};
+
+    const watcherOn = !!(watcher.running && tc.enabled);
+    setPill('pill-watcher', tc.enabled ? (watcherOn ? 'Watcher on' : 'Watcher starting') : 'Watcher off', tc.enabled ? 'ok' : 'muted');
+    setPill('pill-transcode',
+      tc.running ? 'Updating library' : (tc.enabled ? (tc.last_error ? 'Library problem' : (tc.last_scan ? 'Library ready' : 'Waiting for scan')) : 'Transcoding off'),
+      tc.running ? 'busy' : (tc.last_error ? 'err' : (tc.last_scan ? 'ok' : 'muted')));
+    setPill('pill-sync',
+      sy.running ? 'Sync running' : (sy.last ? (sy.last.ok ? 'Last sync ok' : 'Last sync failed') : 'Not synced'),
+      sy.running ? 'busy' : (sy.last ? (sy.last.ok ? 'ok' : 'err') : 'muted'));
+
+    $('stat-total').textContent = stats.total != null ? stats.total : 0;
+    $('stat-transcoded').textContent = stats.transcoded != null ? stats.transcoded : 0;
+    $('stat-symlinked').textContent = stats.symlinked != null ? stats.symlinked : 0;
+    $('stat-errors').textContent = stats.errors != null ? stats.errors : 0;
+
+    $('scan-btn').disabled = !!(tc.running || !tc.enabled || sy.running);
+    $('scan-btn').textContent = tc.running ? 'Scanning…' : 'Scan & transcode now';
+
+    if (tc.running) {
+      $('transcode-progress').hidden = false;
+      $('transcode-phase').textContent = tc.phase === 'scanning' ? 'Checking library files…' : (tc.phase === 'updating' ? 'Updating second library…' : 'Starting scan…');
+      $('transcode-current').textContent = tc.current || '';
+      const total = Number(tc.total) || 0;
+      const done = Number(tc.done) || 0;
+      const pct = total > 0 ? Math.min(100, Math.max(0, done * 100 / total)) : 0;
+      $('transcode-bar').style.width = pct.toFixed(1) + '%';
+      $('transcode-counts').textContent = total > 0 ? done + ' / ' + total : '';
+    } else {
+      $('transcode-progress').hidden = true;
+    }
+
+    const transcodeLastBits = [];
+    if (tc.last_scan) transcodeLastBits.push('Last scan ' + fmtDate(tc.last_scan));
+    if (tc.last_summary) transcodeLastBits.push(tc.last_summary);
+    $('transcode-last').textContent = transcodeLastBits.length ? transcodeLastBits.join(' — ') : (tc.enabled ? 'No scan yet.' : 'Transcoding is disabled.');
+    $('transcode-last').className = 'last ' + (tc.last_error ? 'bad' : (tc.last_scan ? 'ok' : 'muted'));
+
+    const scanError = localScanError || (!tc.running && tc.last_error ? tc.last_error : '');
+    showError('scan-error', scanError);
+
+    $('sync-btn').disabled = !!sy.running;
+    $('sync-btn').textContent = sy.running ? 'Syncing…' : 'Sync now';
+
+    if (sy.running) {
+      $('sync-progress').hidden = false;
+      const phaseNames = {
+        starting: 'Starting…',
+        preparing: 'Updating the second library…',
+        listing: 'Reading libraries…',
+        connecting: 'Connecting to the player…',
+        deleting: 'Removing files no longer in the library…',
+        folders: 'Creating folders…',
+        uploading: 'Uploading files…'
+      };
+      $('sync-phase').textContent = phaseNames[sy.phase] || sy.message || sy.phase || 'Working…';
+      $('sync-current').textContent = sy.current || sy.message || '';
+      let pct = 0;
+      if (sy.phase === 'uploading' && Number(sy.bytes_total) > 0) {
+        pct = 100 * Number(sy.bytes_done) / Number(sy.bytes_total);
+      } else if (Number(sy.total) > 0) {
+        pct = 100 * Number(sy.done) / Number(sy.total);
+      }
+      $('sync-bar').style.width = Math.min(100, Math.max(0, pct)).toFixed(1) + '%';
+      let counts = '';
+      if (sy.phase === 'uploading' && Number(sy.total) > 0) {
+        counts = sy.done + ' / ' + sy.total + ' files · ' + fmtBytes(sy.bytes_done) + ' / ' + fmtBytes(sy.bytes_total);
+      } else if (Number(sy.total) > 0) {
+        counts = sy.done + ' / ' + sy.total;
+      }
+      $('sync-counts').textContent = counts;
+    } else {
+      $('sync-progress').hidden = true;
+    }
+
+    const syncError = localSyncError || '';
+    showError('sync-error', syncError);
+
+    const last = sy.last;
+    const lastEl = $('sync-last');
+    if (last) {
+      if (last.ok) {
+        const bits = [];
+        if (last.added) bits.push(last.added + ' added');
+        if (last.updated) bits.push(last.updated + ' updated');
+        if (last.deleted) bits.push(last.deleted + ' removed');
+        if (last.skipped) bits.push(last.skipped + ' unchanged');
+        if (last.folders_created) bits.push(last.folders_created + ' folders created');
+        let text = 'Last sync ' + fmtDate(last.time) + ': ' + (bits.length ? bits.join(', ') : 'nothing to do');
+        if (last.bytes_uploaded) text += ' (' + fmtBytes(last.bytes_uploaded) + ' uploaded)';
+        if (last.duration != null) text += ' in ' + last.duration + ' s';
+        lastEl.textContent = text;
+        lastEl.className = 'last ok';
+      } else {
+        lastEl.textContent = 'Last sync ' + fmtDate(last.time) + ' failed: ' + (last.error || 'unknown error');
+        lastEl.className = 'last bad';
+      }
+    } else {
+      lastEl.textContent = 'No sync yet.';
+      lastEl.className = 'last muted';
+    }
+
+    const logEl = $('log');
+    const items = status.logs || [];
+    const firstId = items.length ? items[0].id : '';
+    const lastId = items.length ? items[items.length - 1].id : '';
+    const key = items.length + ':' + firstId + ':' + lastId;
+    if (key !== lastLogKey) {
+      lastLogKey = key;
+      const nearBottom = logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 30;
+      if (!items.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-log';
+        empty.textContent = 'No activity yet.';
+        logEl.replaceChildren(empty);
+      } else {
+        const fragment = document.createDocumentFragment();
+        items.forEach(function (item) {
+          const row = document.createElement('div');
+          row.className = 'log-line ' + (item.level || 'info');
+          const time = document.createElement('span');
+          time.className = 'log-time';
+          time.textContent = new Date(item.time * 1000).toLocaleTimeString();
+          const source = document.createElement('span');
+          source.className = 'log-src';
+          source.textContent = item.source;
+          const message = document.createElement('span');
+          message.className = 'log-msg';
+          message.textContent = item.message;
+          row.appendChild(time);
+          row.appendChild(source);
+          row.appendChild(message);
+          fragment.appendChild(row);
+        });
+        logEl.replaceChildren(fragment);
+        if (nearBottom) logEl.scrollTop = logEl.scrollHeight;
+      }
+    }
+  }
+
+  async function pollStatus() {
+    if (polling) return;
+    polling = true;
+    try {
+      const status = await api('/api/status');
+      renderStatus(status);
+    } catch (err) {
+      setPill('pill-watcher', 'Server unreachable', 'err');
+    } finally {
+      polling = false;
+      clearTimeout(pollTimer);
+      pollTimer = setTimeout(pollStatus, 1500);
+    }
+  }
+
+  ['master-dir', 'render-dir', 'device-address', 'storage-key', 'remote-path',
+   'transcode-enabled', 'threshold', 'format', 'bitrate', 'watch-interval'].forEach(function (id) {
+    const markDirty = function () {
+      configDirty = true;
+      $('settings-saved').textContent = 'Unsaved changes';
+      updateSummary();
+    };
+    $(id).addEventListener('input', markDirty);
+    $(id).addEventListener('change', markDirty);
+  });
+
+  $('settings-form').addEventListener('submit', async function (event) {
+    event.preventDefault();
+    try { await saveConfig(false); } catch (err) { /* shown in settings-error */ }
+  });
+
+  $('sync-btn').addEventListener('click', async function () {
+    localSyncError = '';
+    showError('sync-error', '');
+    const address = $('device-address').value.trim();
+    const code = $('share-code').value.trim();
+    if (!address) {
+      localSyncError = "Enter the player's address shown on the Wi-Fi Share screen.";
+      showError('sync-error', localSyncError);
+      return;
+    }
+    if (!/^\d{6}$/.test(code)) {
+      localSyncError = 'Enter the 6-digit Wi-Fi Share code shown on the player.';
+      showError('sync-error', localSyncError);
+      return;
+    }
+    const button = $('sync-btn');
+    button.disabled = true;
+    try {
+      if (configDirty) await saveConfig(true);
+      await api('/api/sync', { method: 'POST', body: JSON.stringify({ address: address, code: code }) });
+      $('share-code').value = '';
+      localSyncError = '';
+      if (config) config.device_address = address;
+      await pollStatus();
+    } catch (err) {
+      localSyncError = err.message;
+      showError('sync-error', localSyncError);
+      button.disabled = false;
+    }
+  });
+
+  $('scan-btn').addEventListener('click', async function () {
+    localScanError = '';
+    showError('scan-error', '');
+    const button = $('scan-btn');
+    button.disabled = true;
+    try {
+      if (configDirty) await saveConfig(true);
+      await api('/api/scan', { method: 'POST', body: '{}' });
+      localScanError = '';
+      await pollStatus();
+    } catch (err) {
+      localScanError = err.message;
+      showError('scan-error', localScanError);
+      button.disabled = false;
+    }
+  });
+
+  async function init() {
+    try {
+      config = await api('/api/config');
+      fillForm(config);
+      updateSummary();
+    } catch (err) {
+      showError('settings-error', err.message);
+    }
+    await pollStatus();
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+.git
+.gitignore
+data
+music
+transcoded
+docs
+README.md
+AGENTS.md
+PLAN.md
+__pycache__
+*.pyc

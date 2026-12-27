@@ -1,0 +1,14 @@
+services:
+  y2sync:
+    build: .
+    container_name: y2sync
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      # Master music library (read-only is enough)
+      - ./music:/music:ro
+      # Generated second library: transcoded files + relative symlinks to the master
+      - ./transcoded:/transcoded
+      # Config, scan manifest and sync state
+      - ./data:/data

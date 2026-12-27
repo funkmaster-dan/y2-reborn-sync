@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.DS_Store
+
+# Local compose runtime folders
+data/
+music/
+transcoded/
+
+# Local-only agent/planning notes
+AGENTS.md
+PLAN.md
