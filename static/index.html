@@ -330,8 +330,10 @@
     if (configDirty) text += '   (save settings to apply changes)';
     $('sync-destination').textContent = text;
     if (config.transcode_enabled) {
+      const threshold = Number(config.bitrate_threshold_kbps);
+      const cutoff = Math.round(threshold * 1.05 * 10) / 10;
       $('transcode-note').textContent =
-        'Files above ' + config.bitrate_threshold_kbps + ' kbps are transcoded to ' +
+        'Audio streams above ' + cutoff + ' kbps (' + threshold + ' kbps threshold + 5% buffer) are transcoded to ' +
         String(config.transcode_format).toUpperCase() + ' at ' + config.transcode_bitrate_kbps +
         ' kbps; everything else is symlinked into ' + config.render_dir +
         '. The watcher checks for changes every ' + config.watch_interval_seconds + ' s.';

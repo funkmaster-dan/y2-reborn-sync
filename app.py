@@ -60,6 +60,17 @@ AUDIO_EXTS = {
     ".wma", ".aiff", ".aif", ".ape", ".wv", ".mpc", ".dsf", ".dff",
 }
 
+# Only transcode files whose measured bitrate exceeds the configured threshold
+# by more than this ratio (5% headroom keeps nominal 320 kbps files out of transcoding).
+BITRATE_BUFFER_RATIO = 0.05
+
+# Bump when bitrate probing or transcode decision logic changes, so older manifest
+# entries are recomputed instead of reused.
+RECONCILE_VERSION = 2
+
+# Manifest checkpoints during scan/transcode let a restarted container resume progress.
+CHECKPOINT_INTERVAL_SECONDS = 20.0
+
 LOG_LIMIT = 250
 status_lock = threading.Lock()
 logs: collections.deque = collections.deque(maxlen=LOG_LIMIT)
@@ -376,7 +387,14 @@ def load_manifest() -> dict:
     for rel, entry in raw["entries"].items():
         if not isinstance(rel, str) or not safe_rel(rel) or not isinstance(entry, dict):
             continue
-        if not isinstance(entry.get("output"), str) or not safe_rel(entry.get("output")):
+        output = entry.get("output")
+        if not isinstance(output, str):
+            continue
+        # Planned transcode entries can briefly have an empty output before Pass 2 assigns one.
+        if output == "":
+            if entry.get("type") != "transcode":
+                continue
+        elif not safe_rel(output):
             continue
         if entry.get("type") not in ("transcode", "symlink"):
             continue
@@ -527,6 +545,26 @@ def scan_render_tree(root: str):
     return files, dirs
 
 
+def cleanup_stale_temps(root: str) -> int:
+    """Remove hidden ffmpeg temp files left behind by an interrupted transcode."""
+    removed = 0
+    if not os.path.isdir(root):
+        return 0
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames[:] = [
+            dirname for dirname in dirnames
+            if not dirname.startswith(".") and not os.path.islink(os.path.join(dirpath, dirname))
+        ]
+        for filename in filenames:
+            if filename.startswith(".y2sync-") and ".tmp." in filename:
+                try:
+                    os.unlink(os.path.join(dirpath, filename))
+                    removed += 1
+                except OSError:
+                    pass
+    return removed
+
+
 def remove_render_file(render_root: str, rel: str) -> bool:
     """Remove a file or symlink from the second library. Folders are pruned separately."""
     full = safe_join(render_root, rel)
@@ -628,7 +666,11 @@ def choose_transcode_output(rel: str, ext: str, reserved: set, used: set):
 # ---------------------------------------------------------------------------
 
 def probe_bitrate_kbps(path: str):
-    """Return the audio bitrate in kbps, or None if the file has no audio stream."""
+    """Return the audio-stream bitrate in kbps, or None if the file has no audio stream.
+
+    Prefers the audio stream's bit_rate (so container/cover-art overhead does not
+    inflate 320 kbps MP3s); falls back to the container bit rate or size/duration.
+    """
     cmd = ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
@@ -655,14 +697,12 @@ def probe_bitrate_kbps(path: str):
         return number if number > 0 else None
 
     fmt = data.get("format", {}) if isinstance(data.get("format"), dict) else {}
-    bps = positive_float(fmt.get("bit_rate"))
-    if bps is None:
-        stream_total = 0.0
-        for stream in streams:
-            stream_bps = positive_float(stream.get("bit_rate"))
-            if stream_bps:
-                stream_total += stream_bps
-        bps = stream_total or None
+    stream_total = 0.0
+    for stream in streams:
+        stream_bps = positive_float(stream.get("bit_rate"))
+        if stream_bps:
+            stream_total += stream_bps
+    bps = stream_total or positive_float(fmt.get("bit_rate"))
     if bps is None:
         duration = positive_float(fmt.get("duration")) or positive_float(streams[0].get("duration"))
         try:
@@ -719,7 +759,14 @@ def reconcile_locked(cfg: dict, force: bool = False, retry_failed: bool = False,
     master = cfg["master_dir"]
     render = cfg["render_dir"]
     settings_sig = json.dumps(
-        [master, cfg["transcode_format"], cfg["transcode_bitrate_kbps"], cfg["bitrate_threshold_kbps"]],
+        [
+            RECONCILE_VERSION,
+            master,
+            cfg["transcode_format"],
+            cfg["transcode_bitrate_kbps"],
+            cfg["bitrate_threshold_kbps"],
+            BITRATE_BUFFER_RATIO,
+        ],
         separators=(",", ":"),
     )
     prev_manifest = manifest if isinstance(manifest, dict) else {"settings_sig": "", "entries": {}}
@@ -751,11 +798,25 @@ def reconcile_locked(cfg: dict, force: bool = False, retry_failed: bool = False,
             source_sigs[rel] = (info.st_size, info.st_mtime_ns)
         total = len(files)
         set_transcode(total=total, done=0, phase="scanning")
+        cutoff_kbps = cfg["bitrate_threshold_kbps"] * (1.0 + BITRATE_BUFFER_RATIO)
 
         # Pass 1: decide symlink vs transcode for every source file.
         decisions = {}
         probed_errors = []
         ordered_files = sorted(files)
+        last_checkpoint = time.monotonic()
+
+        def checkpoint(entries_map, force_write=False):
+            """Persist the manifest so a restart can resume scanning/transcoding."""
+            nonlocal last_checkpoint
+            global manifest
+            now = time.monotonic()
+            if not force_write and now - last_checkpoint < CHECKPOINT_INTERVAL_SECONDS:
+                return
+            manifest = {"settings_sig": settings_sig, "entries": entries_map, "updated_at": time.time()}
+            atomic_write_json(MANIFEST_PATH, manifest)
+            last_checkpoint = now
+
         for index, rel in enumerate(ordered_files, 1):
             full = files[rel]
             size, mtime_ns = source_sigs[rel]
@@ -793,7 +854,7 @@ def reconcile_locked(cfg: dict, force: bool = False, retry_failed: bool = False,
                         except Exception as exc:
                             probed_errors.append(f"{safe_text(rel)}: {safe_text(exc)}")
                             bitrate = None
-                wants = bitrate is not None and bitrate > cfg["bitrate_threshold_kbps"]
+                wants = bitrate is not None and bitrate > cutoff_kbps
                 entry = {
                     "source_size": size,
                     "source_mtime_ns": mtime_ns,
@@ -808,6 +869,7 @@ def reconcile_locked(cfg: dict, force: bool = False, retry_failed: bool = False,
             decisions[rel] = entry
             if index == 1 or index % 10 == 0 or index == total:
                 set_transcode(done=index, total=total, current=safe_text(rel))
+            checkpoint(decisions)
 
         # Pass 2: choose output paths for transcodes without clashing with source names.
         reserved = set(files)
@@ -836,6 +898,10 @@ def reconcile_locked(cfg: dict, force: bool = False, retry_failed: bool = False,
                 entry["type"] = "transcode"
                 entry["output"] = output
 
+        # Save the complete plan before applying it: completed outputs already on disk
+        # are then reused after a restart, so only missing files are transcoded.
+        checkpoint(decisions, force_write=True)
+
         desired_outputs = {entry["output"] for entry in decisions.values()}
         desired_dirs = set(dirs)
         for rel in list(desired_outputs):
@@ -845,6 +911,9 @@ def reconcile_locked(cfg: dict, force: bool = False, retry_failed: bool = False,
 
         os.makedirs(render, exist_ok=True)
         changes = 0
+        stale_temps = cleanup_stale_temps(render)
+        if stale_temps:
+            changes += stale_temps
 
         # Remove files from the second library that are no longer wanted.
         for prev in prev_entries.values():
@@ -940,9 +1009,9 @@ def reconcile_locked(cfg: dict, force: bool = False, retry_failed: bool = False,
             else:
                 entry["error"] = entry.get("error") or "Unknown entry type"
             set_transcode(done=index, current=safe_text(rel))
+            checkpoint(decisions)
 
-        manifest = {"settings_sig": settings_sig, "entries": decisions, "updated_at": time.time()}
-        atomic_write_json(MANIFEST_PATH, manifest)
+        checkpoint(decisions, force_write=True)
         stats = manifest_stats(decisions)
         summary = {
             "total": total,

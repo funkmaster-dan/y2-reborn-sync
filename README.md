@@ -14,8 +14,9 @@ Y2 Library Sync is a small self-hosted web app for keeping a Y2Reborn player's m
 
 - **One-way mirror sync** — adds new files, updates changed files, and removes files on the player that are no longer in the library. Files outside the configured destination folder are never touched.
 - **Uses the player's built-in Wi-Fi Share** — no USB cable, no custom firmware, no companion app on the player. The six-digit share code is used for the session and never stored or logged.
-- **Optional pre-emptive transcodes** — choose a bitrate threshold, output format (Opus, MP3, Ogg Vorbis, M4A/AAC, AAC) and quality. Files above the threshold are transcoded into a second library; every other file becomes a relative symlink to the master library.
+- **Optional pre-emptive transcodes** — choose a bitrate threshold, output format (Opus, MP3, Ogg Vorbis, M4A/AAC, AAC) and quality. Bitrate is measured from the audio stream with a **5% headroom** above the threshold, so nominal 320 kbps files stay untouched at a 320 setting. Files above the cutoff are transcoded into a second library; every other file becomes a relative symlink to the master library.
 - **Live watcher + manual scan** — the second library updates automatically when the master library changes, or on demand with **Scan & transcode now**.
+- **Resumable scans** — progress is checkpointed to `/data/manifest.json` about every 20 seconds and after planning. Restarting the container resumes the scan/transcode instead of starting over.
 - **Web UI with live progress and activity log** — see scan counts, upload progress, the current file, and a readable history of syncs and warnings.
 - **Single small container** — Python standard library plus `ffmpeg`; state, config and manifests live in one `/data` volume.
 
@@ -40,11 +41,12 @@ flowchart LR
 
 - **With transcoding off**, sync mirrors the master library directly.
 - **With transcoding on**, sync first brings the second library up to date, then mirrors that:
-  - Audio files whose probed bitrate exceeds the threshold are transcoded with `ffmpeg` to the configured format and quality bitrate. Tags are preserved; embedded cover art is dropped (folder artwork such as `cover.jpg` is symlinked and synced normally).
-  - Everything else — files below the threshold, non-audio files, cover art, lyrics, playlists — is a relative symlink pointing back to the master file, so it takes no extra space.
+  - Audio files whose bitrate exceeds the threshold by more than 5% are transcoded with `ffmpeg` to the configured format and quality bitrate (for example, a 320 kbps threshold transcodes above 336 kbps). Bitrate is read from the audio stream's `bit_rate`; if ffprobe doesn't report one (typical for lossless files), the container bitrate or file size/duration is used as a fallback. Tags are preserved; embedded cover art is dropped (folder artwork such as `cover.jpg` is symlinked and synced normally).
+  - Everything else — files at or below the effective cutoff, non-audio files, cover art, lyrics, playlists — is a relative symlink pointing back to the master file, so it takes no extra space.
   - If a transcode output name would collide with another library file, the original extension is appended (for example `song.flac.opus`) so two sources never overwrite each other.
   - A failed transcode falls back to linking the original file and counts under **problems**. **Scan & transcode now** retries failed transcodes.
   - The watcher checks the master library every N seconds (default 10) and picks up new, changed and deleted files. Changing transcode settings starts a rebuild on the next watcher tick or manual scan.
+- **Checkpoints & resume:** the manifest is written atomically every ~20 seconds during probing/transcoding and immediately after a complete scan plan is built. Completed probe decisions and transcoded outputs survive a container restart, so only the remaining work is done. Leftover hidden ffmpeg temp files from an interrupted run are cleaned up automatically.
 - **Sync state** records the last uploaded size and mtime per file, so same-size edits are re-uploaded too. Extra files and folders inside the destination folder on the player are removed; hidden names are skipped.
 - **Relative symlinks** stay valid inside Docker (`/music` ↔ `/transcoded`) and also resolve on the host when the master and second library are mounted side-by-side (as in the included `docker-compose.yml`).
 
@@ -148,7 +150,7 @@ Settings are stored in `/data/config.json` and can be edited in the web UI:
 | `storage_key` | `internal` | `internal` or `sd` |
 | `remote_path` | `/` | Destination folder on the player |
 | `transcode_enabled` | `false` | Enables the second library, watcher and manual scan |
-| `bitrate_threshold_kbps` | `320` | Files above this bitrate are transcoded |
+| `bitrate_threshold_kbps` | `320` | Files more than 5% above this bitrate are transcoded (audio-stream bitrate) |
 | `transcode_format` | `opus` | `opus`, `mp3`, `ogg`, `m4a`, `aac` |
 | `transcode_bitrate_kbps` | `192` | 32–320 for mp3, up to 510/512 for other formats |
 | `watch_interval_seconds` | `10` | Watcher poll interval (2–3600 seconds) |
@@ -162,6 +164,7 @@ Settings are stored in `/data/config.json` and can be edited in the web UI:
 | “The player has no space left” | Sync mirrors the second/master library; remove files from the library or lower the transcode bitrate, then sync again. Deletions happen before uploads. |
 | A track shows under **problems** | Transcoding failed (corrupt source or unsupported audio); the original file was linked instead. Check the activity log; fix the source or run **Scan & transcode now** to retry. |
 | Settings saved but library didn't change | With transcoding off, sync reads the master library directly. With transcoding on, check the activity log and run **Scan & transcode now**. |
+| Container restarted mid-scan | It resumes from the last checkpoint in `/data/manifest.json`; completed probes and transcodes are skipped and only remaining/missing files are processed. |
 
 ## 🛠️ Development
 
@@ -175,4 +178,4 @@ The app uses only the Python standard library plus the `ffmpeg` and `ffprobe` bi
 
 ---
 
-**v0.1** — initial release: Wi-Fi Share mirror sync, second library with pre-emptive transcoding and symlinks, watcher, manual scan, and web UI.
+**Y2 Library Sync** — Wi-Fi Share mirror sync, second library with pre-emptive transcoding and symlinks, resumable scans, watcher, manual scan, and web UI.
